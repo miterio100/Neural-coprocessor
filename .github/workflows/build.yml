@@ -134,6 +134,10 @@ jobs:
             echo "::error::The overlay panel is not in this build (imgui.h / imconfig.h fetch failed)"
             exit 1
           }
+          grep -q 'early neural-device preclaim ENABLED' configure.log || {
+            echo "::error::The first-device MGPU fix is missing (SafetyHook fetch/build failed)"
+            exit 1
+          }
 
       - name: Build
         run: cmake --build build --config Release
