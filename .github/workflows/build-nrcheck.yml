@@ -1,0 +1,56 @@
+name: Compilar nrcheck con el cambio MGPU
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NGX_SHA: a291cc7d2cc642a51566f3dfd5376f635cd1b284
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tools/nrcheck
+
+    steps:
+      - name: Descargar el código del fork
+        uses: actions/checkout@v4
+
+      - name: Verificar que esté el cambio MGPU
+        shell: bash
+        run: |
+          grep -q 'kNgxAppId = 0x4D475055ULL' src/nrcheck_core.cpp
+          grep -q 'n.core_iext(kNgxAppId' src/nrcheck_core.cpp
+          grep -q 'n.s_iext(kNgxAppId' src/nrcheck_core.cpp
+
+      - name: Descargar headers de NVIDIA
+        shell: bash
+        run: |
+          mkdir -p _dl ext
+          curl -fsSL -o _dl/ngx.tar.gz \
+            "https://codeload.github.com/NVIDIA/DLSS/tar.gz/${NGX_SHA}"
+          tar -xzf _dl/ngx.tar.gz -C _dl --wildcards "*/include"
+          rm -rf ext/ngx
+          mv _dl/*/include ext/ngx
+          test -f ext/ngx/nvsdk_ngx.h
+
+      - name: Configurar
+        run: cmake -B build -A x64
+
+      - name: Compilar
+        run: cmake --build build --config Release
+
+      - name: Subir los ejecutables
+        uses: actions/upload-artifact@v4
+        with:
+          name: nrcheck-windows-x64-con-cambio-mgpu
+          path: |
+            build/Release/nrcheck.exe
+            build/Release/nvngx.dll_nrcheck.dll
