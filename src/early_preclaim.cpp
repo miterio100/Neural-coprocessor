@@ -141,7 +141,12 @@ namespace
             return nullptr;
         }
         IDXGIFactory1 *factory = nullptr;
-        HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+        // ReShade is already inside its first D3D12CreateDevice redirect when
+        // it loads this add-on. In that startup window its CreateDXGIFactory1
+        // redirect can return DXGI_ERROR_INVALID_CALL, while Factory2 is the
+        // path ReShade itself uses successfully. Use the same factory entry
+        // point here so adapter enumeration works during the preclaim.
+        HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
         if (FAILED(hr) || factory == nullptr)
         {
             *failure = FAILED(hr) ? hr : E_NOINTERFACE;
