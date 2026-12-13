@@ -1,10 +1,9 @@
 // nrcheck.exe - runs the add-on's self-healing arm outside a game, to find
 // which retry shape brings DLSS-NR up on a machine where the first arm fails.
 //
-// Run with no arguments. For every NVIDIA GPU as the neural GPU it runs one
-// fresh process shaped like a game: the other GPU's device first and kept
-// alive, then the neural device, then up to eight arms, each changing one
-// thing, stopping at the first success. See nrcheck_core.cpp for the ladder.
+// Run with no arguments. For every NVIDIA GPU as the neural GPU it runs three
+// fresh-process cases: solo, game GPU first, and neural GPU first. Each case
+// uses up to eight arms, stopping at the first success. See nrcheck_core.cpp.
 // Output goes to the console and to nrcheck_report.txt beside the exe.
 //
 // Internal: nrcheck.exe --case N --neural I --other J --snippet P --log L
@@ -312,13 +311,27 @@ int wmain(int argc, wchar_t **argv)
             x.driver.c_str(), (unsigned long)x.luid.HighPart, (unsigned long)x.luid.LowPart);
     if (g.empty()) { say("No NVIDIA GPU found."); write_report(); return 3; }
 
-    struct row { UINT idx; std::wstring name; int code; int setups; };
+    struct row { UINT idx; std::wstring name; int solo_code; int solo_setups; int code; int setups; int neural_first_code; int neural_first_setups; };
     std::vector<row> rows;
     const bool multi = g.size() > 1;
     const int kSetupTries = 10;
     for (size_t i = 0; i < g.size(); ++i)
     {
         const UINT other = multi ? g[(i + 1) % g.size()].index : g[i].index;
+        int solo_code = 5, solo_tries = 0;
+        if (multi)
+        {
+            // Control: test this adapter in a fresh process with no other
+            // D3D12 device alive. Comparing it with the game-order run below
+            // identifies failures caused by the second adapter's presence.
+            while (solo_code == 5 && solo_tries < kSetupTries)
+            {
+                ++solo_tries;
+                printf("\n");
+                solo_code = run_child(3, g[i].index, other, snip);
+                keep_ngx_logs(100 + (int)i * kSetupTries + solo_tries, g[i].index);
+            }
+        }
         int code = 5, tries = 0;
         // Code 5 means NGX was not usable in that process and nothing reached
         // CreateFeature - a fact about the check's start-up, not about this
@@ -330,7 +343,22 @@ int wmain(int argc, wchar_t **argv)
             code = run_child(multi ? 1 : 3, g[i].index, other, snip);
             keep_ngx_logs(tries, g[i].index);
         }
-        rows.push_back({ g[i].index, g[i].name, code, tries });
+        int neural_first_code = 5, neural_first_tries = 0;
+        if (multi)
+        {
+            // Fresh process with the intended neural adapter as the first
+            // live D3D12 device. This directly tests the creation-order
+            // workaround described in the attached report.
+            while (neural_first_code == 5 && neural_first_tries < kSetupTries)
+            {
+                ++neural_first_tries;
+                printf("\n");
+                neural_first_code = run_child(4, g[i].index, other, snip);
+                keep_ngx_logs(200 + (int)i * kSetupTries + neural_first_tries, g[i].index);
+            }
+        }
+        rows.push_back({ g[i].index, g[i].name, solo_code, solo_tries, code, tries,
+                         neural_first_code, neural_first_tries });
     }
 
     static const char *const kWhat[9] = {
@@ -351,6 +379,22 @@ int wmain(int argc, wchar_t **argv)
             "A healthy PC should read HEALED on try %d.", g_synthetic, g_synthetic + 1);
     for (const row &r : rows)
     {
+        if (multi)
+        {
+            const bool solo_passed = r.solo_code == 0 || (r.solo_code >= 12 && r.solo_code <= 18);
+            const char *solo = (r.solo_code == 0) ? "PASS" :
+                               (r.solo_code >= 12 && r.solo_code <= 18) ? "HEALED" :
+                               (r.solo_code == 1) ? "FAIL at CreateFeature" : word(r.solo_code);
+            say("adapter[%u] %ls single-GPU control: %s.", r.idx, r.name.c_str(), solo);
+            if (solo_passed && r.code == 1)
+                say("DIAGNOSIS: DLSS-NR creates on this GPU alone but fails when the other GPU's D3D12 device is alive.");
+            const char *order = (r.neural_first_code == 0) ? "PASS" :
+                                (r.neural_first_code >= 12 && r.neural_first_code <= 18) ? "HEALED" :
+                                (r.neural_first_code == 1) ? "FAIL at CreateFeature" : word(r.neural_first_code);
+            say("adapter[%u] %ls with neural GPU created FIRST: %s.", r.idx, r.name.c_str(), order);
+            if (r.neural_first_code == 0 && r.code == 1)
+                say("DIAGNOSIS: reversing D3D12 device creation order lets this GPU create DLSS-NR; early neural-device creation is the required workaround.");
+        }
         if (r.code == 0)
             say("adapter[%u] %ls: PASS - DLSS-NR was created on the first try.", r.idx, r.name.c_str());
         else if (r.code >= 12 && r.code <= 18)
