@@ -140,7 +140,7 @@ namespace
             g_claim_state.store(CLAIM_DISABLED, std::memory_order_release);
             return nullptr;
         }
-        IDXGIFactory1 *factory = nullptr;
+        IDXGIFactory2 *factory = nullptr;
         // ReShade is already inside its first D3D12CreateDevice redirect when
         // it loads this add-on. In that startup window its CreateDXGIFactory1
         // redirect can return DXGI_ERROR_INVALID_CALL, while Factory2 is the
