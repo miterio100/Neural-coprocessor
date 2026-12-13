@@ -35,9 +35,9 @@
 // after a caught fault (V44), and neither does this.
 //
 // On the neural device it runs the add-on's startup probe (P1.0c) call for
-// call: core Init -> core GetCapabilityParameters -> snippet Init_Ext ->
+// call: core Init_Ext -> core GetCapabilityParameters -> snippet Init_Ext ->
 // snippet PopulateParameters_Impl -> Width/Height set -> snippet
-// CreateFeature(Reserved18) at 1280x720. Same app id (0), same data path
+// CreateFeature(Reserved18) at 1280x720. Same default app id (MGPU), same data path
 // rule (the directory of the calling module), same sizes, same module
 // preferences. Nothing is added that the add-on does not do.
 //
@@ -57,6 +57,9 @@
 
 namespace
 {
+    // Keep nrcheck's default aligned with ngx_app_id() in gpu1_context.cpp.
+    constexpr unsigned long long kNgxAppId = 0x4D475055ULL; // "MGPU"
+
     FILE *g_out = nullptr;
 
     void out(const char *fmt, ...)
@@ -222,6 +225,7 @@ namespace
     struct ngx_api
     {
         pf_init init = nullptr;
+        pf_init_ext core_iext = nullptr;
         pf_get_caps caps = nullptr;
         pf_destroy destroy = nullptr;
         pf_create create = nullptr;
@@ -232,17 +236,29 @@ namespace
         NVSDK_NGX_FeatureCommonInfo common{};
     };
 
-    // Init -> GetCapabilityParameters -> snippet Init_Ext -> Populate -> sizes.
+    // Core Init_Ext -> GetCapabilityParameters -> snippet Init_Ext -> Populate -> sizes.
     // Init in the add-on's order: once (probe); if not Success, once more on
     // the same device (arm), result ignored (V31). FAIL_OutOfDate is not a gate.
     NVSDK_NGX_Parameter *open_session(const ngx_api &n, ID3D12Device *dev)
     {
-        NVSDK_NGX_Result r = n.init(0ULL, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
-        out("  core Init: 0x%08X (%s)", (unsigned)r, rname(r));
-        if (r != NVSDK_NGX_Result_Success)
+        // Match the add-on's default app id and R256 core entry point. The old
+        // nrcheck path used Init(app_id=0), while the in-game stream uses
+        // Init_Ext(app_id=MGPU); that made a PASS fail to validate the game path.
+        NVSDK_NGX_Result r;
+        if (n.core_iext != nullptr)
         {
-            r = n.init(0ULL, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
-            out("  core Init again (arm order, V31 - result ignored): 0x%08X (%s)", (unsigned)r, rname(r));
+            r = n.core_iext(kNgxAppId, n.data_path, dev, NVSDK_NGX_Version_API, nullptr);
+            out("  core Init_Ext (app_id=MGPU): 0x%08X (%s)", (unsigned)r, rname(r));
+            if (r == NVSDK_NGX_Result_FAIL_OutOfDate && n.init != nullptr)
+            {
+                r = n.init(kNgxAppId, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
+                out("  core Init fallback after OutOfDate: 0x%08X (%s)", (unsigned)r, rname(r));
+            }
+        }
+        else
+        {
+            r = n.init(kNgxAppId, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
+            out("  core Init (app_id=MGPU): 0x%08X (%s)", (unsigned)r, rname(r));
         }
         NVSDK_NGX_Parameter *params = nullptr;
         r = n.caps(&params);
@@ -250,7 +266,7 @@ namespace
         if (r != NVSDK_NGX_Result_Success || params == nullptr) return nullptr;
         if (n.s_iext != nullptr)
         {
-            r = n.s_iext(0ULL, n.data_path, dev, NVSDK_NGX_Version_API, params);
+            r = n.s_iext(kNgxAppId, n.data_path, dev, NVSDK_NGX_Version_API, params);
             out("  snippet Init_Ext: 0x%08X (%s)", (unsigned)r, rname(r));
         }
         if (n.s_pop != nullptr)
@@ -366,6 +382,7 @@ int nrcheck_run(int case_id, int neural_index, int other_index,
     ngx_api n;
     const char *w1, *w2, *w3, *w4, *w5;
     n.init    = (pf_init)    pick(core, snip, "NVSDK_NGX_D3D12_Init", &w1, "core", "snippet!FALLBACK");
+    n.core_iext = (pf_init_ext)GetProcAddress(core, "NVSDK_NGX_D3D12_Init_Ext");
     n.caps    = (pf_get_caps)pick(core, snip, "NVSDK_NGX_D3D12_GetCapabilityParameters", &w2, "core", "snippet!FALLBACK");
     n.destroy = (pf_destroy) pick(core, snip, "NVSDK_NGX_D3D12_DestroyParameters", &w3, "core", "snippet!FALLBACK");
     n.create  = (pf_create)  pick(snip, core, "NVSDK_NGX_D3D12_CreateFeature", &w4, "snippet", "core!FALLBACK");
@@ -615,6 +632,7 @@ int nrbench_run2(int neural_index, int other_index, const wchar_t *snippet_path,
     ngx_api n;
     const char *w1, *w2, *w3, *w4, *w5, *w6;
     n.init    = (pf_init)    pick(core, snip, "NVSDK_NGX_D3D12_Init", &w1, "core", "snippet!FALLBACK");
+    n.core_iext = (pf_init_ext)GetProcAddress(core, "NVSDK_NGX_D3D12_Init_Ext");
     n.caps    = (pf_get_caps)pick(core, snip, "NVSDK_NGX_D3D12_GetCapabilityParameters", &w2, "core", "snippet!FALLBACK");
     n.destroy = (pf_destroy) pick(core, snip, "NVSDK_NGX_D3D12_DestroyParameters", &w3, "core", "snippet!FALLBACK");
     n.create  = (pf_create)  pick(snip, core, "NVSDK_NGX_D3D12_CreateFeature", &w4, "snippet", "core!FALLBACK");
@@ -623,9 +641,8 @@ int nrbench_run2(int neural_index, int other_index, const wchar_t *snippet_path,
     n.s_iext  = (pf_init_ext)GetProcAddress(snip, "NVSDK_NGX_D3D12_Init_Ext");
     n.s_pop   = (pf_populate)GetProcAddress(snip, "NVSDK_NGX_D3D12_PopulateParameters_Impl");
     // R256: the core's own Init_Ext is the entry point the core accepts when it refuses Init.
-    pf_init_ext core_iext = (pf_init_ext)GetProcAddress(core, "NVSDK_NGX_D3D12_Init_Ext");
     out("exports: Init=%s Caps=%s Destroy=%s CreateFeature=%s Release=%s Evaluate=%s snippet Init_Ext=%s Populate=%s core Init_Ext=%s",
-        w1, w2, w3, w4, w5, w6, n.s_iext ? "yes" : "no", n.s_pop ? "yes" : "no", core_iext ? "yes" : "no");
+        w1, w2, w3, w4, w5, w6, n.s_iext ? "yes" : "no", n.s_pop ? "yes" : "no", n.core_iext ? "yes" : "no");
     if (!n.init || !n.caps || !n.create || !evaluate) { out("BENCH: SKIPPED (missing exports)"); return 3; }
     {
         HMODULE self = nullptr;
@@ -641,21 +658,26 @@ int nrbench_run2(int neural_index, int other_index, const wchar_t *snippet_path,
 
     // ---- session: R256 order (core Init_Ext first), then the rest as nrcheck_run ----
     NVSDK_NGX_Result r;
-    if (core_iext != nullptr)
+    if (n.core_iext != nullptr)
     {
-        r = core_iext(0x4D475055ULL, n.data_path, dev, NVSDK_NGX_Version_API, nullptr);
+        r = n.core_iext(kNgxAppId, n.data_path, dev, NVSDK_NGX_Version_API, nullptr);
         out("  core Init_Ext (R256): 0x%08X (%s)", (unsigned)r, rname(r));
+        if (r == NVSDK_NGX_Result_FAIL_OutOfDate && n.init != nullptr)
+        {
+            r = n.init(kNgxAppId, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
+            out("  core Init fallback after OutOfDate: 0x%08X (%s)", (unsigned)r, rname(r));
+        }
     }
     else
     {
-        r = n.init(0ULL, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
-        out("  core Init: 0x%08X (%s)", (unsigned)r, rname(r));
+        r = n.init(kNgxAppId, n.data_path, dev, &n.common, NVSDK_NGX_Version_API);
+        out("  core Init (app_id=MGPU): 0x%08X (%s)", (unsigned)r, rname(r));
     }
     NVSDK_NGX_Parameter *params = nullptr;
     r = n.caps(&params);
     out("  GetCapabilityParameters: 0x%08X (%s)", (unsigned)r, rname(r));
     if (r != NVSDK_NGX_Result_Success || params == nullptr) { out("BENCH: SKIPPED (no parameter block)"); return 3; }
-    if (n.s_iext) { r = n.s_iext(0ULL, n.data_path, dev, NVSDK_NGX_Version_API, params); out("  snippet Init_Ext: 0x%08X (%s)", (unsigned)r, rname(r)); }
+    if (n.s_iext) { r = n.s_iext(kNgxAppId, n.data_path, dev, NVSDK_NGX_Version_API, params); out("  snippet Init_Ext (app_id=MGPU): 0x%08X (%s)", (unsigned)r, rname(r)); }
     if (n.s_pop)  { r = n.s_pop(params); out("  snippet PopulateParameters_Impl: 0x%08X (%s)", (unsigned)r, rname(r)); }
     params->Set(NVSDK_NGX_Parameter_Width, width);
     params->Set(NVSDK_NGX_Parameter_Height, height);
