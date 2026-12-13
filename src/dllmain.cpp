@@ -106,6 +106,7 @@
 #include <reshade.hpp>
 
 #include "adapter.hpp"
+#include "early_preclaim.hpp"
 #include "diag.hpp"
 #include "gpu1_context.hpp"
 #include "nr16.hpp"       // R219-2: the panel reads the 16-bit keys with nr16's reader
@@ -186,6 +187,7 @@ static void on_init_device(reshade::api::device *device)
     // here - brief rule 2 defers it to the swapchain-derived game LUID
     // (on_init_swapchain).
     mgpu::adapter::on_device(device);
+    mgpu::early_preclaim::report();
 
     // ---- R101b RETRACTED. init_device was the wrong place. ----
     //
@@ -4618,6 +4620,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
             OutputDebugStringA("[MGPU][T1] register_addon failed");
             break;
         }
+        // P0 early neural-device preclaim. This must be armed from DLL attach,
+        // before the game's first D3D12CreateDevice call; init_device and
+        // init_swapchain are both too late for the NVAPI first-device binding.
+        mgpu::early_preclaim::install();
         reshade::log::message(reshade::log::level::info,
             "[MGPU][T1] MGPU Bridge add-on registered - stock ReShade, add-on API version "
             MGPU_STR(RESHADE_API_VERSION));
@@ -4698,6 +4704,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
         break;
 
     case DLL_PROCESS_DETACH:
+        mgpu::early_preclaim::shutdown();
         // Both unload paths only signal the stop event and return.
         // DllMain runs under the loader lock, and a thread cannot finish
         // exiting without that lock (its exit dispatches
