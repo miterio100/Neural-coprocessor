@@ -51,6 +51,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nrcheck-windows-x64-con-cambio-mgpu
+          if-no-files-found: error
           path: |
-            build/Release/nrcheck.exe
-            build/Release/nvngx.dll_nrcheck.dll
+            tools/nrcheck/build/Release/nrcheck.exe
+            tools/nrcheck/build/Release/nvngx.dll_nrcheck.dll
