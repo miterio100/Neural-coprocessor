@@ -4620,10 +4620,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
             OutputDebugStringA("[MGPU][T1] register_addon failed");
             break;
         }
-        // P0 early neural-device preclaim. This must be armed from DLL attach,
-        // before the game's first D3D12CreateDevice call; init_device and
-        // init_swapchain are both too late for the NVAPI first-device binding.
-        mgpu::early_preclaim::install();
         reshade::log::message(reshade::log::level::info,
             "[MGPU][T1] MGPU Bridge add-on registered - stock ReShade, add-on API version "
             MGPU_STR(RESHADE_API_VERSION));
@@ -4783,4 +4779,18 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
         break;
     }
     return TRUE;
+}
+
+// ReShade calls AddonInit after LoadLibraryEx returns, so this runs outside
+// DllMain/loader lock while still inside the first D3D12CreateDevice redirect
+// that caused the add-on to load. This is the last safe point to pre-create
+// the neural device before ReShade forwards the game's first device request.
+extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE reshade_module)
+{
+    (void)reshade_module;
+    if (addon_module != mgpu::module_handle())
+        return false;
+
+    mgpu::early_preclaim::install();
+    return true;
 }
