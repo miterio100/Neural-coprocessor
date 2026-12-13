@@ -36,6 +36,7 @@ namespace
 
     std::atomic<LONG> g_hook_state{HOOK_MISSING};
     std::atomic<LONG> g_claim_state{CLAIM_PENDING};
+    std::atomic<HRESULT> g_claim_hresult{E_PENDING};
     std::atomic<bool> g_reported{false};
     ID3D12Device *g_preclaimed = nullptr; // held until process exit; T3 takes its own ref
     LUID g_preclaimed_luid{};
@@ -130,8 +131,9 @@ namespace
         return false;
     }
 
-    ID3D12Device *create_preclaimed_device(create_fn create, LUID *out_luid)
+    ID3D12Device *create_preclaimed_device(create_fn create, LUID *out_luid, HRESULT *failure)
     {
+        *failure = E_FAIL;
         read_target_name();
         if (name_is_disabled(g_target))
         {
@@ -140,7 +142,11 @@ namespace
         }
         IDXGIFactory1 *factory = nullptr;
         HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
-        if (FAILED(hr) || factory == nullptr) return nullptr;
+        if (FAILED(hr) || factory == nullptr)
+        {
+            *failure = FAILED(hr) ? hr : E_NOINTERFACE;
+            return nullptr;
+        }
 
         IDXGIAdapter1 *adapter = nullptr;
         IDXGIAdapter1 *chosen = nullptr;
@@ -159,14 +165,46 @@ namespace
             adapter = nullptr;
         }
         factory->Release();
-        if (chosen == nullptr) return nullptr;
+        if (chosen == nullptr)
+        {
+            *failure = DXGI_ERROR_NOT_FOUND;
+            return nullptr;
+        }
 
         ID3D12Device *device = nullptr;
         hr = create(chosen, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
         chosen->Release();
-        if (FAILED(hr) || device == nullptr) return nullptr;
+        if (FAILED(hr) || device == nullptr)
+        {
+            *failure = FAILED(hr) ? hr : E_NOINTERFACE;
+            return nullptr;
+        }
         *out_luid = chosen_desc.AdapterLuid;
+        *failure = S_OK;
         return device;
+    }
+
+    void claim_neural_device(create_fn create)
+    {
+        if (create == nullptr) return;
+        LONG expected = CLAIM_PENDING;
+        if (!g_claim_state.compare_exchange_strong(expected, CLAIM_BUSY, std::memory_order_acq_rel)) return;
+
+        LUID luid{};
+        HRESULT failure = E_FAIL;
+        ID3D12Device *claim = create_preclaimed_device(create, &luid, &failure);
+        if (claim != nullptr)
+        {
+            g_preclaimed_luid = luid;
+            g_preclaimed = claim;
+            g_claim_hresult.store(S_OK, std::memory_order_release);
+            g_claim_state.store(CLAIM_OK, std::memory_order_release);
+        }
+        else if (g_claim_state.load(std::memory_order_acquire) == CLAIM_BUSY)
+        {
+            g_claim_hresult.store(failure, std::memory_order_release);
+            g_claim_state.store(CLAIM_FAILED, std::memory_order_release);
+        }
     }
 
     HRESULT WINAPI create_device_hook(IUnknown *adapter, D3D_FEATURE_LEVEL minimum,
@@ -175,22 +213,7 @@ namespace
         (void)adapter; // configured target, not the game's adapter, must claim interop first
         if (g_create_trampoline == nullptr) return E_FAIL;
 
-        LONG expected = CLAIM_PENDING;
-        if (g_claim_state.compare_exchange_strong(expected, CLAIM_BUSY, std::memory_order_acq_rel))
-        {
-            LUID luid{};
-            ID3D12Device *claim = create_preclaimed_device(g_create_trampoline, &luid);
-            if (claim != nullptr)
-            {
-                g_preclaimed_luid = luid;
-                g_preclaimed = claim;
-                g_claim_state.store(CLAIM_OK, std::memory_order_release);
-            }
-            else if (g_claim_state.load(std::memory_order_acquire) == CLAIM_BUSY)
-            {
-                g_claim_state.store(CLAIM_FAILED, std::memory_order_release);
-            }
-        }
+        claim_neural_device(g_create_trampoline);
         // The caller's original request still runs through the trampoline.
         return g_create_trampoline(adapter, minimum, riid, device);
     }
@@ -229,6 +252,13 @@ namespace
         g_hook_state.store(HOOK_READY, std::memory_order_release);
         pin_addon(); // hook and held device must outlive ReShade's UE probe unload cycles
         OutputDebugStringA("[MGPU][P0] D3D12CreateDevice preclaim hook is live");
+
+        // ReShade may load this add-on from inside the game's FIRST call to
+        // D3D12CreateDevice. That in-flight call cannot be intercepted by a
+        // hook installed from the add-on's DllMain. Preclaim synchronously
+        // now, before ReShade returns to the game's call and creates its
+        // device; a lazy claim in create_device_hook is too late in this case.
+        claim_neural_device(g_create_trampoline);
     }
 
     VOID CALLBACK loader_notification(ULONG reason, const notification_data *data, PVOID)
@@ -302,8 +332,9 @@ void report()
     else
     {
         read_target_name();
-        snprintf(line, sizeof line, "[MGPU][P0] EARLY NEURAL PRECLAIM did not create the configured adapter '%ls'. "
-                 "T3 will report whether it could reuse a preclaimed device.", g_target);
+        const HRESULT hr = g_claim_hresult.load(std::memory_order_acquire);
+        snprintf(line, sizeof line, "[MGPU][P0] EARLY NEURAL PRECLAIM failed for adapter '%ls' (hr=0x%08X). "
+                 "The first-device workaround is inactive.", g_target, (unsigned)hr);
         mgpu::diag::error(line);
     }
 }
