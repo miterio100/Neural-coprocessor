@@ -106,6 +106,7 @@
 #include <reshade.hpp>
 
 #include "adapter.hpp"
+#include "early_preclaim.hpp"
 #include "diag.hpp"
 #include "gpu1_context.hpp"
 #include "nr16.hpp"       // R219-2: the panel reads the 16-bit keys with nr16's reader
@@ -186,6 +187,7 @@ static void on_init_device(reshade::api::device *device)
     // here - brief rule 2 defers it to the swapchain-derived game LUID
     // (on_init_swapchain).
     mgpu::adapter::on_device(device);
+    mgpu::early_preclaim::report();
 
     // ---- R101b RETRACTED. init_device was the wrong place. ----
     //
@@ -4776,4 +4778,22 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
         break;
     }
     return TRUE;
+}
+
+// Keep the add-on's initialization side-effect free. The optional custom
+// ReShade build calls MGPUPreclaimD3D12 with the real adapter and original
+// device function at the correct point before forwarding the game's request.
+extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE reshade_module)
+{
+    (void)reshade_module;
+    if (addon_module != mgpu::module_handle())
+        return false;
+
+    // ReShade may unload/reload add-ons while an engine probes adapters.
+    // Keep the preclaimed device and callback state alive for the process.
+    HMODULE pinned = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                       GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&AddonInit), &pinned);
+    return true;
 }

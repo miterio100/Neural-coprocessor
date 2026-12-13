@@ -1,0 +1,30 @@
+diff --git a/source/d3d12/d3d12.cpp b/source/d3d12/d3d12.cpp
+index d574fbc..2b83b1a 100644
+--- a/source/d3d12/d3d12.cpp
++++ b/source/d3d12/d3d12.cpp
+@@ -44,6 +44,25 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVE
+ 		{
+ 			MinimumFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(api_version);
+ 		}
++
++		// Give opt-in add-ons a safe pre-device point with the real adapter and
++		// the original D3D12 entry point. This is before the game's first live
++		// device, without recursively creating a DXGI factory.
++		for (const reshade::addon_info &addon : reshade::addon_loaded_info)
++		{
++			if (addon.handle == nullptr)
++				continue;
++
++			using pre_device_callback = void (WINAPI *)(IUnknown *, void *);
++			const auto callback = reinterpret_cast<pre_device_callback>(GetProcAddress(
++				static_cast<HMODULE>(addon.handle), "MGPUPreclaimD3D12"));
++			if (callback != nullptr)
++			{
++				g_in_dxgi_runtime = true;
++				callback(pAdapter, reinterpret_cast<void *>(trampoline));
++				g_in_dxgi_runtime = false;
++			}
++		}
+ 	}
+ #endif
+ 

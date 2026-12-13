@@ -19,6 +19,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # with its own task; assets/ is deployed by hand and never compiled.
 add_library(mgpu_bridge SHARED
     src/dllmain.cpp
+    src/early_preclaim.cpp
     src/diag.cpp
     src/adapter.cpp
     src/adapter_selection.cpp
@@ -256,13 +257,14 @@ if(_mgpu_sh_ok)
     target_include_directories(mgpu_bridge PRIVATE "${_mgpu_sh_inc}" "${_mgpu_sh_zinc}")
     target_compile_definitions(mgpu_bridge PRIVATE MGPU_ALT_HOOKS=1 ZYDIS_STATIC_BUILD)
     if (MSVC)
-        set_source_files_properties("${_mgpu_sh_safetyhook_cpp}" src/alt_ngx_hook.cpp src/alt_ffx_hook.cpp
+        set_source_files_properties("${_mgpu_sh_safetyhook_cpp}" src/alt_ngx_hook.cpp src/alt_ffx_hook.cpp src/early_preclaim.cpp
             PROPERTIES COMPILE_OPTIONS "/std:c++latest")
     endif()
     message(STATUS "MGPU: alternative NGX route ENABLED - SafetyHook ${MGPU_SAFETYHOOK_TAG} at ${_mgpu_sh_inc} (the pinned official release; R389)")
 else()
     message(STATUS "MGPU: alternative NGX route DISABLED - ${_mgpu_sh_why}. NgxHook=1 will be refused at run time; everything else is unchanged.")
 endif()
+message(STATUS "MGPU: pre-device neural adapter callback ENABLED - bundled patched ReShade passes the original adapter and D3D12 function")
 # ---------------------------------------------------------------------------
 
 set_target_properties(mgpu_bridge PROPERTIES

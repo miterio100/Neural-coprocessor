@@ -53,6 +53,7 @@ can be reconfigured*, not a property of the design.
 |---|---|
 | Commit that built the passing binary | `b307367a` — green, zero warnings at `/W3`, artifact `mgpu_bridge.addon64`. **This is the SHA to reproduce P0 from.** |
 | ReShade headers | `crosire/reshade` @ `18deaa52de0c425a78b329e9cb3c497281cd00ec` |
+| ReShade runtime shipped for MGPU first-device fix | Same pinned source commit, built as x64 `dxgi.dll` with `patches/reshade-pre-device.patch`; license shipped as `ReShade-LICENSE.md`. Stock ReShade lacks this callback. |
 | ReShade add-on API | 20 |
 | NGX headers (P1.0) | `NVIDIA/DLSS` @ `a291cc7d2cc642a51566f3dfd5376f635cd1b284` — fetched by CI to `ext/ngx/`, never committed. `nvsdk_ngx_d3d12.h` **does not exist** in this tree; the D3D12 entry points are declared in `nvsdk_ngx.h`. Licence in `THIRD_PARTY.md`. |
 | NGX header pin verified | build **#94**, green in 2 m 01 s — the fetch step ran in 45 s and the `NVSDK_NGX_Feature_Reserved18` check passed. Committed and validated before any NGX code existed. |

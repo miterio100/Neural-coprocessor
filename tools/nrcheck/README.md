@@ -20,9 +20,9 @@ If PowerShell refuses to run the script, open a terminal in the game folder and 
 
 ## What it tests
 
-For each GPU, the check starts the other GPU first, as a game does. It then tries to start DLSS-NR on this GPU up to eight times, and changes one thing between tries. It stops at the first success and reports which try worked.
+For each GPU, the check runs three fresh-process cases: that GPU alone, the other GPU first (game order), and the neural GPU first. It also records NVIDIA's D3D12 fatbin capability query for both devices. That query is an internal diagnostic signal; `CreateFeature` remains the pass/fail result. The order comparison tests whether creating the neural device first avoids the failure described in issue #37.
 
-The check takes about a minute.
+With two GPUs, the check takes about two to four minutes.
 
 ## The bench (experimental, R268)
 

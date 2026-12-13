@@ -187,6 +187,44 @@ namespace
         return SUCCEEDED(hr) ? dev : nullptr;
     }
 
+    // NVIDIA's own D3D12 fatbin capability query is the driver-side check
+    // implicated by the attached reproduction. It is undocumented/internal
+    // diagnostic surface, so this is observational only; NGX remains the
+    // pass/fail authority below.
+    void log_fatbin_support(ID3D12Device *dev, const char *role)
+    {
+        if (dev == nullptr) return;
+        HMODULE nv = GetModuleHandleW(L"nvapi64.dll");
+        if (nv == nullptr) nv = LoadLibraryW(L"nvapi64.dll");
+        if (nv == nullptr)
+        {
+            out("NVAPI fatbin check (%s): nvapi64.dll unavailable", role);
+            return;
+        }
+        using query_fn = void *(__cdecl *)(unsigned int);
+        using nvapi_init_fn = int (__cdecl *)();
+        using fatbin_fn = int (__cdecl *)(ID3D12Device *, bool *);
+        auto query = reinterpret_cast<query_fn>(GetProcAddress(nv, "nvapi_QueryInterface"));
+        if (query == nullptr)
+        {
+            out("NVAPI fatbin check (%s): nvapi_QueryInterface unavailable", role);
+            return;
+        }
+        auto initialize = reinterpret_cast<nvapi_init_fn>(query(0x0150E828u));
+        auto is_supported = reinterpret_cast<fatbin_fn>(query(0x70C07832u));
+        if (initialize == nullptr || is_supported == nullptr)
+        {
+            out("NVAPI fatbin check (%s): interface unavailable (init=%s query=%s)", role,
+                initialize ? "yes" : "no", is_supported ? "yes" : "no");
+            return;
+        }
+        const int init_status = initialize();
+        bool supported = false;
+        const int status = is_supported(dev, &supported);
+        out("NVAPI IsFatbinPTXSupported (%s): Initialize=%d query_status=%d supported=%s",
+            role, init_status, status, supported ? "true" : "false");
+    }
+
     HMODULE load_core()
     {
         HMODULE m = GetModuleHandleW(L"_nvngx.dll");
@@ -359,20 +397,33 @@ int nrcheck_run(int case_id, int neural_index, int other_index,
                 const wchar_t *snippet_path, const wchar_t *log_path, int synthetic_n)
 {
     if (log_path != nullptr && log_path[0] != L'\0') _wfopen_s(&g_out, log_path, L"a");
-    const bool two_gpus = (case_id == 1);   // 1 = other GPU present, 3 = neural GPU only
+    const bool neural_first = (case_id == 4); // diagnostic: neural device is the first live D3D12 device
+    const bool two_gpus = (case_id == 1 || neural_first); // 1 = game first, 4 = neural first, 3 = solo
 
     out("---- neural adapter[%d]: self-healing arm%s ----", neural_index,
-        two_gpus ? ", the other GPU's device created first and kept alive" : " (one GPU)");
+        !two_gpus ? " (one GPU)" : neural_first
+            ? ", neural device created first and kept alive before the other GPU"
+            : ", the other GPU's device created first and kept alive");
 
     ID3D12Device *other = nullptr;
+    ID3D12Device *devs[3] = {};
     if (two_gpus)
     {
-        other = make_device((UINT)other_index, "other (the game's)");
-        if (other == nullptr) { out("RESULT: SKIPPED (no device on the other GPU)"); return 3; }
+        if (!neural_first)
+        {
+            other = make_device((UINT)other_index, "other (the game's)");
+            if (other == nullptr) { out("RESULT: SKIPPED (no device on the other GPU)"); return 3; }
+        }
     }
-    ID3D12Device *devs[3] = {};
     devs[0] = make_device((UINT)neural_index, "neural");
     if (devs[0] == nullptr) { out("RESULT: SKIPPED (no device on the neural GPU)"); return 3; }
+    if (neural_first)
+    {
+        other = make_device((UINT)other_index, "other (the game's, created second)");
+        if (other == nullptr) { out("RESULT: SKIPPED (no device on the other GPU)"); return 3; }
+    }
+    log_fatbin_support(devs[0], "neural device");
+    log_fatbin_support(other, "other/game device");
 
     HMODULE core = load_core();
     HMODULE snip = LoadLibraryW(snippet_path);
@@ -399,6 +450,8 @@ int nrcheck_run(int case_id, int neural_index, int other_index,
                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)&nrcheck_run, &self);
         GetModuleFileNameW(self, n.data_path, MAX_PATH);
+        out("CreateFeature caller module: %ls | nvngx.dll caller gate: %s",
+            n.data_path, (wcsstr(n.data_path, L"nvngx.dll") != nullptr) ? "MATCH" : "NO MATCH");
         wchar_t *sl = wcsrchr(n.data_path, L'\\');
         if (sl != nullptr) sl[1] = L'\0';
     }
@@ -649,6 +702,8 @@ int nrbench_run2(int neural_index, int other_index, const wchar_t *snippet_path,
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)&nrbench_run2, &self);   // R320: any function of this DLL names it; nrbench_run is defined below
         GetModuleFileNameW(self, n.data_path, MAX_PATH);
+        out("CreateFeature caller module: %ls | nvngx.dll caller gate: %s",
+            n.data_path, (wcsstr(n.data_path, L"nvngx.dll") != nullptr) ? "MATCH" : "NO MATCH");
         wchar_t *sl = wcsrchr(n.data_path, L'\\');
         if (sl != nullptr) sl[1] = L'\0';
     }

@@ -80,7 +80,11 @@ ReShade.log says which version you have.
 WHAT YOU NEED FIRST
 -------------------
 
-ReShade 6.8.0 or newer, installed WITH ADD-ON SUPPORT.
+The matching dxgi.dll included in this download. It is built from ReShade
+6.8.0 with the MGPU pre-device callback required by this fix.
+
+Do not replace it with a stock ReShade update: stock builds do not have that
+callback, so the neural GPU cannot be created before the game's first device.
 
 This is the single most common reason nothing happens. The effects-only build
 of ReShade never loads .addon64 files at all, and it does not say so - no
@@ -189,12 +193,10 @@ WHAT THE FOLDER SHOULD LOOK LIKE WHEN YOU ARE DONE
 <the folder with the game .exe>\
 
     Game.exe                          the game (already there)
-    dxgi.dll                          ReShade, ADD-ON-ENABLED build.
-                                      You install this yourself with the
-                                      ReShade installer. Some installs name
-                                      it d3d12.dll instead - either is fine,
-                                      it is whatever your ReShade installer
-                                      created for this game.
+    dxgi.dll                          <- matching patched ReShade from this
+                                         download. Back up your current file
+                                         before replacing it.
+    ReShade-LICENSE.md               <- license for the included proxy.
     ReShade.ini                       yours, ReShade makes it on first run
     ReShadePreset.ini                 yours, ReShade makes it on first run
     nvngx.dll_mgpu_bridge.addon64     <- from this download
@@ -231,6 +233,22 @@ CHECK YOUR OWN ReShade.ini below.
 This README and LICENSE are also in the download. They are for you rather than
 for the game folder; copying them there does nothing either way.
 
+FIRST-DEVICE WORKAROUND
+-----------------------
+
+The included dxgi.dll and the add-on are a matched pair. Keep the included
+dxgi.dll in the game folder; a stock ReShade proxy cannot call the add-on
+before the game's first D3D12 device is created.
+
+After startup, ReShade.log should contain:
+
+    [MGPU][P0] PRE-DEVICE NEURAL CLAIM succeeded
+
+If it says "failed", copy that whole line and the lines immediately before it
+when reporting a problem. If the line is absent, check that the included
+nvngx.dll_mgpu_bridge.addon64 was loaded and that the matching dxgi.dll is in
+the same game folder.
+
 WHY THE TAP SHADER IS NOT OPTIONAL
 ----------------------------------
 
@@ -260,10 +278,9 @@ fault.
 THREE THINGS THAT ARE NOT IN THIS DOWNLOAD, AND WHY
 ---------------------------------------------------
 
-ReShade itself. Download it from reshade.me and run its installer against this
-game, and TICK ADD-ON SUPPORT when it asks. The effects-only build will not
-load the add-on and will not tell you so. You do not need to tick any effect
-packages.
+ReShade installer. The matching patched dxgi.dll is included in this
+download; use that file instead of installing or updating a stock ReShade
+proxy over it. Keep a backup of the previous dxgi.dll so you can restore it.
 
 The NGX modules that do the neural work, and they do not arrive the same way
 as each other.

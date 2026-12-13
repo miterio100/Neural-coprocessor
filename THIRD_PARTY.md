@@ -1,5 +1,15 @@
 # Third-Party Components
 
+## ReShade runtime patch
+
+The release workflow builds a 64-bit ReShade 6.8.0 runtime from the exact
+commit recorded in `VENDOR_LOCK.md`, applies `patches/reshade-pre-device.patch`,
+and includes the resulting `dxgi.dll` plus ReShade's `LICENSE.md` as
+`ReShade-LICENSE.md`. The patch adds one optional callback before the first
+D3D12 device is created; only this add-on exports the callback. The included
+runtime is required for the MGPU first-device workaround and replaces the
+stock ReShade proxy in the game's directory.
+
 ## ReShade add-on API headers
 
 `ext/reshade/` is **not committed to this repository**. It is fetched at

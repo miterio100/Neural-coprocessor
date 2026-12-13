@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/**"]
   workflow_dispatch:
 
 concurrency:
@@ -86,6 +86,33 @@ jobs:
             exit 1
           }
 
+      # The stock add-on API runs AddonInit while ReShade is already inside
+      # D3D12CreateDevice. It does not pass the game's adapter there, so an
+      # add-on that creates a DXGI factory from that callback can re-enter the
+      # DXGI hooks and hang startup. This tiny pinned-source patch adds an
+      # opt-in callback immediately before ReShade forwards the game's first
+      # device request, passing the unwrapped adapter and original trampoline.
+      - name: Fetch and patch ReShade source
+        shell: bash
+        run: |
+          git clone https://github.com/crosire/reshade.git _reshade
+          git -C _reshade checkout --detach "${RESHADE_SHA}"
+          git -C _reshade submodule update --init --depth 1
+          git -C _reshade apply "$GITHUB_WORKSPACE/patches/reshade-pre-device.patch"
+          git -C _reshade diff --check
+
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Build patched ReShade DXGI proxy
+        shell: pwsh
+        run: |
+          msbuild _reshade/ReShade.sln /m /t:ReShade /p:Configuration=Release '/p:Platform=64-bit'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Resolve-Path '_reshade/bin/x64/Release/ReShade64.dll' -ErrorAction Stop
+          New-Item -ItemType Directory -Force -Path build/reshade | Out-Null
+          Copy-Item -LiteralPath $dll.Path -Destination build/reshade/dxgi.dll -Force
+          Get-Item build/reshade/dxgi.dll | Select-Object Name,Length
+
       # NGX headers land FLATTENED at ext/ngx/nvsdk_ngx.h, mirroring the
       # ReShade layout. CMakeLists.txt is closed and gains no include
       # directory, so src/ reaches them with a quote include relative to
@@ -132,6 +159,10 @@ jobs:
           # R299c: a failed imgui.h fetch builds green with no panel. Not in CI.
           grep -q 'overlay panel ENABLED' configure.log || {
             echo "::error::The overlay panel is not in this build (imgui.h / imconfig.h fetch failed)"
+            exit 1
+          }
+          grep -q 'pre-device neural adapter callback ENABLED' configure.log || {
+            echo "::error::The first-device MGPU callback is missing from the add-on build"
             exit 1
           }
 
@@ -248,7 +279,7 @@ jobs:
           [ "$MISSING" -eq 0 ] || exit 1
 
       # The artifact is the complete deploy set. Unpack it into
-      # <game>\...\Binaries\Win64\ beside dxgi.dll: seven files at the zip root,
+      # <game>\...\Binaries\Win64\ beside dxgi.dll: eight files at the zip root,
       # plus reshade-shaders\Shaders\mgpu_depth_tap.fx, which must keep its
       # path because ReShade loads it from a shader search path rather than
       # from the game folder.
@@ -276,6 +307,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p _deploy
+          cp build/reshade/dxgi.dll _deploy/
+          cp _reshade/LICENSE.md _deploy/ReShade-LICENSE.md
           cp "$ADDON_PATH" _deploy/nvngx.dll_mgpu_bridge.addon64
           # The complete drop-in set. mgpu.ini in particular MUST ship beside
           # the add-on: P7.2 resolves it from the add-on's own directory rather
@@ -304,6 +337,7 @@ jobs:
           mkdir -p _deploy/reshade-shaders/Shaders
           cp assets/reshade-shaders/Shaders/mgpu_depth_tap.fx _deploy/reshade-shaders/Shaders/
           find _deploy -type f | sort
+          test -f _deploy/dxgi.dll
           test -f _deploy/nvngx.dll_mgpu_bridge.addon64
           test -f _deploy/mgpu.ini
           test -f _deploy/reshade-shaders/Shaders/mgpu_depth_tap.fx
@@ -319,7 +353,8 @@ jobs:
           echo "--- mgpu.ini keys as shipped ---"
           grep -vE '^\s*(;|$)' _deploy/mgpu.ini || true
 
-      # The artifact is eight files. Stated as a number so that a file added to
+      # The artifact is ten files, including the patched proxy's license.
+      # Stated as a number so that a file added to
       # assets/ without a decision cannot reach a user's game folder unnoticed.
       #
       # After 0.5.1 this was raised from seven, for panel_simple.txt (the decision: the
@@ -328,12 +363,12 @@ jobs:
       # that file is in a subdirectory, so `ls -1 _deploy` would see one entry
       # named reshade-shaders and count a directory as a file - it would pass
       # at the right number whether the shader was inside it or not.
-      - name: Verify the artifact is exactly the eight-file set
+      - name: Verify the artifact is exactly the ten-file set
         shell: bash
         run: |
           COUNT=$(find _deploy -type f | wc -l)
-          if [ "$COUNT" -ne 8 ]; then
-            echo "::error::_deploy holds $COUNT files, expected 8"
+          if [ "$COUNT" -ne 10 ]; then
+            echo "::error::_deploy holds $COUNT files, expected 10"
             find _deploy -type f | sort
             exit 1
           fi
@@ -345,7 +380,8 @@ jobs:
           if-no-files-found: error
 
   # 0.3.0: the launcher, shipped with everything COPY FILES copies. Its
-  # payload\ is this run's mgpu_bridge set (the eight files, the shader under
+  # payload\ is this run's mgpu_bridge set (the ten files, including the
+  # matching patched dxgi.dll proxy, the shader under
   # reshade-shaders\Shaders\), and payload\tools\ holds nrcheck for DIAGNOSE.
   # nvngx_dlssnr.dll is never in it: the launcher's INSTALL page says where to
   # get it. The build job above is unchanged; this job only reads its artifact.
@@ -397,7 +433,7 @@ jobs:
           cp tools/nrcheck/build/Release/nvngx.dll_nrcheck.dll _launcher/payload/tools/
           cp tools/nrcheck/Run-NRBench.ps1 _launcher/payload/tools/
           find _launcher -type f | sort
-          for F in nvngx.dll_mgpu_bridge.addon64 mgpu.ini gpu1.ini ReShade2.ini README.txt LICENSE panel_simple.txt \
+          for F in dxgi.dll ReShade-LICENSE.md nvngx.dll_mgpu_bridge.addon64 mgpu.ini gpu1.ini ReShade2.ini README.txt LICENSE panel_simple.txt \
                    reshade-shaders/Shaders/mgpu_depth_tap.fx tools/nrcheck.exe tools/nvngx.dll_nrcheck.dll; do
             test -f "_launcher/payload/$F" || { echo "::error::payload is missing $F"; exit 1; }
           done

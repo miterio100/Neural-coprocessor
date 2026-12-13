@@ -29,6 +29,10 @@ jobs:
           grep -q 'kNgxAppId = 0x4D475055ULL' src/nrcheck_core.cpp
           grep -q 'n.core_iext(kNgxAppId' src/nrcheck_core.cpp
           grep -q 'n.s_iext(kNgxAppId' src/nrcheck_core.cpp
+          grep -q 'CreateFeature caller module:' src/nrcheck_core.cpp
+          grep -q 'single-GPU control' src/nrcheck_main.cpp
+          grep -q 'IsFatbinPTXSupported' src/nrcheck_core.cpp
+          grep -q 'created FIRST' src/nrcheck_main.cpp
 
       - name: Descargar headers de NVIDIA
         shell: bash
@@ -51,6 +55,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nrcheck-windows-x64-con-cambio-mgpu
+          if-no-files-found: error
           path: |
-            build/Release/nrcheck.exe
-            build/Release/nvngx.dll_nrcheck.dll
+            tools/nrcheck/build/Release/nrcheck.exe
+            tools/nrcheck/build/Release/nvngx.dll_nrcheck.dll
