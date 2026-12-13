@@ -10,6 +10,7 @@
 // the driver's first-device binding.
 
 #include <windows.h>
+#include <winternl.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <atomic>
