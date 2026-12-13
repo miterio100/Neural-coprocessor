@@ -399,6 +399,8 @@ int nrcheck_run(int case_id, int neural_index, int other_index,
                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)&nrcheck_run, &self);
         GetModuleFileNameW(self, n.data_path, MAX_PATH);
+        out("CreateFeature caller module: %ls | nvngx.dll caller gate: %s",
+            n.data_path, (wcsstr(n.data_path, L"nvngx.dll") != nullptr) ? "MATCH" : "NO MATCH");
         wchar_t *sl = wcsrchr(n.data_path, L'\\');
         if (sl != nullptr) sl[1] = L'\0';
     }
@@ -649,6 +651,8 @@ int nrbench_run2(int neural_index, int other_index, const wchar_t *snippet_path,
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)&nrbench_run2, &self);   // R320: any function of this DLL names it; nrbench_run is defined below
         GetModuleFileNameW(self, n.data_path, MAX_PATH);
+        out("CreateFeature caller module: %ls | nvngx.dll caller gate: %s",
+            n.data_path, (wcsstr(n.data_path, L"nvngx.dll") != nullptr) ? "MATCH" : "NO MATCH");
         wchar_t *sl = wcsrchr(n.data_path, L'\\');
         if (sl != nullptr) sl[1] = L'\0';
     }
